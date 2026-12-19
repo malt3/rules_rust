@@ -1,0 +1,6 @@
+load(":describe.bzl", "rust_runfiles_describer")
+
+rust_runfiles_describer(
+    name = "describer",
+    visibility = ["//visibility:public"],
+)
