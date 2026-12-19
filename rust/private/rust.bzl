@@ -1357,10 +1357,16 @@ _rust_binary_transition = transition(
     ],
 )
 
+def _runfiles_group_attrs(edges):
+    return {
+        "_aspect_rule_hints": attr.label_list(default = [Label("//rust/private/runfiles_group:describer")]),
+        "_runfiles_group_attrs": attr.string_list(default = edges),
+    }
+
 rust_binary = rule(
     implementation = _rust_binary_impl,
     provides = COMMON_PROVIDERS,
-    attrs = _COMMON_ATTRS | _RUST_BINARY_ATTRS | _PLATFORM_ATTRS,
+    attrs = _COMMON_ATTRS | _RUST_BINARY_ATTRS | _PLATFORM_ATTRS | _runfiles_group_attrs(["srcs", "deps", "link_deps", "data"]),
     executable = True,
     fragments = ["cpp"],
     cfg = _rust_binary_transition,
@@ -1631,7 +1637,7 @@ _rust_test_transition = transition(
 rust_test = rule(
     implementation = _rust_test_impl,
     provides = COMMON_PROVIDERS,
-    attrs = _COMMON_ATTRS | _RUST_TEST_ATTRS | _PLATFORM_ATTRS,
+    attrs = _COMMON_ATTRS | _RUST_TEST_ATTRS | _PLATFORM_ATTRS | _runfiles_group_attrs(["srcs", "deps", "link_deps", "data", "crate"]),
     executable = True,
     fragments = ["cpp"],
     cfg = _rust_test_transition,

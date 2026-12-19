@@ -1,0 +1,248 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_runfiles_group//runfiles_group:policy.bzl", "runfiles_group_policy")
+load("@rules_runfiles_group//runfiles_group:runfiles_group_analysis_test.bzl", "runfiles_group_analysis_test")
+load("//rust:defs.bzl", "rust_binary", "rust_library", "rust_proc_macro", "rust_test")
+load(":membership.bzl", "data_describer", "described_data", "generated_data", "linked_data", "membership_test", "merged_initializer_test", "projected_supplier_test", "tool_with_outputs")
+
+linked_data(
+    name = "links",
+    src = "runtime.txt",
+)
+
+linked_data(
+    name = "same_destinations",
+    src = "runtime.txt",
+    same_destinations = True,
+)
+
+rust_library(
+    name = "leaf",
+    srcs = ["leaf.rs"],
+    compile_data = ["compile.txt"],
+    data = [
+        "runtime.txt",
+        ":links",
+    ],
+    deps = ["//rust/runfiles"],
+)
+
+rust_library(
+    name = "middle",
+    srcs = ["middle.rs"],
+    deps = [":leaf"],
+)
+
+rust_library(
+    name = "sibling",
+    srcs = ["middle.rs"],
+    data = ["sibling.txt"],
+    deps = [":leaf"],
+)
+
+data_describer(name = "data_describer")
+
+described_data(
+    name = "described",
+    src = "direct.txt",
+)
+
+described_data(
+    name = "output_alias",
+    src = "direct.txt",
+    link_only = True,
+)
+
+rust_proc_macro(
+    name = "build_macro",
+    srcs = ["build_macro.rs"],
+    data = ["macro_only.txt"],
+)
+
+rust_binary(
+    name = "app",
+    srcs = ["main.rs"],
+    # runtime.txt also reaches the binary via both branches of the diamond.
+    data = [
+        "runtime.txt",
+        ":described",
+        ":same_destinations",
+    ],
+    # A dependency reached through both runtime edges must contribute once.
+    link_deps = [":middle"],
+    proc_macro_deps = [":build_macro"],
+    deps = [
+        ":middle",
+        ":sibling",
+    ],
+)
+
+rust_test(
+    name = "crate_test",
+    crate = ":middle",
+    data = [
+        "direct.txt",
+        ":same_destinations",
+    ],
+    deps = [":sibling"],
+)
+
+# This crate sorts before :app and shares :leaf's files and aliases with it.
+# The nested executable should still contribute its own separate groups.
+rust_library(
+    name = "a_library",
+    srcs = ["middle.rs"],
+    deps = [":leaf"],
+)
+
+rust_test(
+    name = "nested_test",
+    crate = ":a_library",
+    data = [":app"],
+)
+
+# Both tools share a Python runtime. Their empty-file supplier also sees the
+# separate extra/data.py and adds extra/__init__.py only after the merge.
+[py_binary(
+    name = name,
+    srcs = ["tool.py"],
+    legacy_create_init = True,
+    main = "tool.py",
+) for name in [
+    "tool_a",
+    "tool_b",
+]]
+
+rust_test(
+    name = "synthetic_files",
+    crate = ":middle",
+    data = [
+        "extra/data.py",
+        ":tool_a",
+        ":tool_b",
+    ],
+)
+
+tool_with_outputs(name = "helper")
+
+rust_test(
+    name = "one_supplier",
+    crate = ":a_library",
+    data = [
+        ":app",
+        ":helper",
+        ":tool_a",
+    ],
+)
+
+# Only the path matters to Bazel's empty-file supplier. No Python code runs.
+write_file(
+    name = "bytecode",
+    out = "extra/__init__.pyc",
+    content = ["placeholder"],
+)
+
+# The exact same Python tool arrives both directly and through a Rust test.
+rust_test(
+    name = "shared_supplier",
+    crate = ":middle",
+    data = [
+        "extra/data.py",
+        ":bytecode",
+        ":one_supplier",
+        ":tool_a",
+    ],
+)
+
+runfiles_group_policy(
+    name = "split_package",
+    groups = {"python": [
+        "//test/runfiles_group:tool_a",
+        "//test/runfiles_group:extra/data.py",
+    ]},
+    require_match = True,
+)
+
+merged_initializer_test(
+    name = "shared_supplier_preserves_groups_and_bytecode",
+    policy = ":split_package",
+    subject = ":shared_supplier",
+)
+
+# Different File objects with one shareable action and one destination.
+[generated_data(
+    name = name,
+    output_only = name == "shared_output",
+) for name in [
+    "shared_a",
+    "shared_b",
+    "shared_output",
+]]
+
+rust_test(
+    name = "generated",
+    crate = ":middle",
+    data = [
+        ":output_alias",
+        ":shared_a",
+        ":shared_b",
+        ":shared_output",
+    ],
+)
+
+runfiles_group_analysis_test(
+    name = "complete",
+    binaries = [
+        ":app",
+        ":crate_test",
+        ":generated",
+        ":nested_test",
+        ":one_supplier",
+        ":projected",
+        ":shared_supplier",
+        ":synthetic_files",
+    ],
+    overlapping_group_behavior = "error",
+    require_describer = True,
+)
+
+membership_test(
+    name = "app_groups",
+    subject = ":app",
+)
+
+membership_test(
+    name = "test_groups",
+    subject = ":crate_test",
+)
+
+membership_test(
+    name = "nested_groups",
+    nested = ":app",
+    subject = ":nested_test",
+)
+
+membership_test(
+    name = "supplier_groups",
+    nested = ":app",
+    subject = ":one_supplier",
+    supplier = ":tool_a",
+    tool = ":helper",
+)
+
+# Bazel folds the exact child into its source directory in the manifest.
+# The runfiles object still lists both and can synthesize an initializer.
+rust_test(
+    name = "projected",
+    crate = ":middle",
+    data = [
+        "extra",
+        "extra/data.py",
+        ":tool_a",
+    ],
+)
+
+projected_supplier_test(
+    name = "directory_projection_preserves_supplier",
+    subject = ":projected",
+)
